@@ -84,7 +84,18 @@ try {
     Set-ItemProperty -Path "HKCU:\Control Panel\Mouse" -Name "MouseSpeed" -Value "1" -Force
     Set-ItemProperty -Path "HKCU:\Control Panel\Mouse" -Name "MouseThreshold1" -Value "6" -Force
     Set-ItemProperty -Path "HKCU:\Control Panel\Mouse" -Name "MouseThreshold2" -Value "10" -Force
-    Write-Log "Acceleration de la souris reactivee (valeurs par defaut)."
+
+    # Meme remarque que dans Optimize-Gaming.ps1 : sans cet appel, Windows garde la
+    # courbe d'acceleration en cache pour la session en cours jusqu'a la reconnexion.
+    if (-not ("Win32.Mouse" -as [type])) {
+        Add-Type -Namespace Win32 -Name Mouse -MemberDefinition @'
+[DllImport("user32.dll", SetLastError = true)]
+public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, int[] pvParam, uint fWinIni);
+'@
+    }
+    [Win32.Mouse]::SystemParametersInfo(0x0004, 0, @(6, 10, 1), 0x02) | Out-Null
+
+    Write-Log "Acceleration de la souris reactivee (valeurs par defaut, prise en compte immediate)."
 } catch { Write-Log "Erreur : $($_.Exception.Message)" }
 
 # Reseau : suppression des cles Nagle ajoutees (retour au comportement par defaut)

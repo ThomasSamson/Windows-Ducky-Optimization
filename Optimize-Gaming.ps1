@@ -29,25 +29,35 @@
 
 param(
     # Chaque interrupteur active/desactive une section independante du script.
-    # Tous a $true par defaut (comportement historique du script), sauf DisableVBS.
+    # Tous a "true" par defaut (comportement historique du script), sauf DisableVBS.
     # C'est ce qui permet a Windows Ducky Optimizer (l'appli graphique) de cocher/decocher
     # chaque case et de passer les switches correspondants.
-    [bool]$PowerPlan = $true,
-    [bool]$MMCSS = $true,
-    [bool]$HAGS = $true,
-    [bool]$GameDVR = $true,
-    [bool]$VisualEffects = $true,
-    [bool]$GameMode = $true,
-    [bool]$MouseAcceleration = $true,
-    [bool]$NetworkTweaks = $true,
-    [bool]$TempCleanup = $true,
+    #
+    # [string] "true"/"false" plutot que [bool] : invoque via "-File" (ligne de commande
+    # externe, pas depuis un hote PowerShell), un parametre [bool] echoue a convertir
+    # *toute* valeur textuelle ("true", "1", "0" y compris) sur certains builds de
+    # PowerShell 5.1 -- "Impossible de convertir la valeur System.String en type
+    # System.Boolean". [switch] n'aide pas non plus : il ne sait exprimer que sa
+    # presence/absence, pas un "false" explicite (necessaire ici, l'appli graphique
+    # envoyant systematiquement l'etat de chaque case a chaque execution). [string]
+    # est le seul type qui accepte n'importe quelle valeur sans conversion ambigue ;
+    # voir les tests "-eq 'true'" plus bas.
+    [string]$PowerPlan = "true",
+    [string]$MMCSS = "true",
+    [string]$HAGS = "true",
+    [string]$GameDVR = "true",
+    [string]$VisualEffects = "true",
+    [string]$GameMode = "true",
+    [string]$MouseAcceleration = "true",
+    [string]$NetworkTweaks = "true",
+    [string]$TempCleanup = "true",
 
     # Desactive Memory Integrity (HVCI) et Virtual Machine Platform.
     # Gain potentiel : 4-15% de FPS selon les jeux, MAIS reduit la protection
     # contre les exploits noyau/vol d'identifiants, et casse WSL2/Docker/
     # emulateurs Android/Sandbox Windows si tu les utilises.
-    # Desactive par defaut : ajoute -DisableVBS:$true pour l'activer en connaissance de cause.
-    [bool]$DisableVBS = $false
+    # Desactive par defaut : ajoute -DisableVBS true pour l'activer en connaissance de cause.
+    [string]$DisableVBS = "false"
 )
 
 $ErrorActionPreference = 'Continue'
@@ -84,7 +94,7 @@ try {
 #    Performances maximales (ou Ultimate Performance si dispo) elimine ce
 #    throttling.
 # ---------------------------------------------------------------------------
-if ($PowerPlan) {
+if ($PowerPlan -eq "true") {
     Write-Log "--- Plan d'alimentation ---"
     try {
         # Tente d'activer "Ultimate Performance" (cache par defaut sur beaucoup de configs)
@@ -124,7 +134,7 @@ if ($PowerPlan) {
 #    taches multimedia/jeu et le reste. La mettre a 0 indique a Windows de
 #    ne pas brider les jeux au profit des taches en arriere-plan.
 # ---------------------------------------------------------------------------
-if ($MMCSS) {
+if ($MMCSS -eq "true") {
     Write-Log "--- Priorite systeme (MMCSS) ---"
     try {
         Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile" `
@@ -148,7 +158,7 @@ if ($MMCSS) {
 #    plutot qu'au CPU, ce qui peut reduire la latence sur GPU/drivers recents
 #    (Windows 10 2004+ / Windows 11, NVIDIA/AMD/Intel recents).
 # ---------------------------------------------------------------------------
-if ($HAGS) {
+if ($HAGS -eq "true") {
     Write-Log "--- GPU Hardware Scheduling ---"
     try {
         Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" `
@@ -167,7 +177,7 @@ if ($HAGS) {
 #    Game Bar consomment CPU/GPU en continu et peuvent causer des stutters,
 #    meme sans overlay affiche a l'ecran.
 # ---------------------------------------------------------------------------
-if ($GameDVR) {
+if ($GameDVR -eq "true") {
     Write-Log "--- Xbox Game Bar / Game DVR ---"
     try {
         Set-ItemProperty -Path "HKCU:\System\GameConfigStore" -Name "GameDVR_Enabled" -Value 0 -Type DWord -Force
@@ -188,7 +198,7 @@ if ($GameDVR) {
 #    peu de GPU/CPU en continu. Impact modeste mais gratuit sur une machine
 #    dediee au jeu.
 # ---------------------------------------------------------------------------
-if ($VisualEffects) {
+if ($VisualEffects -eq "true") {
     Write-Log "--- Effets visuels ---"
     try {
         Set-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "DragFullWindows" -Value "0" -Force
@@ -209,7 +219,7 @@ if ($VisualEffects) {
 #    frequents), on prefere la latence minimale au debit.
 #    Applique sur chaque interface reseau active.
 # ---------------------------------------------------------------------------
-if ($NetworkTweaks) {
+if ($NetworkTweaks -eq "true") {
     Write-Log "--- Reseau : desactivation de l'algorithme de Nagle ---"
     try {
         $ifKey = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces"
@@ -243,7 +253,7 @@ if ($NetworkTweaks) {
 #    forcer un redemarrage automatique pendant que tu joues. Faible risque,
 #    officiellement supporte par Microsoft.
 # ---------------------------------------------------------------------------
-if ($GameMode) {
+if ($GameMode -eq "true") {
     Write-Log "--- Windows Game Mode ---"
     try {
         New-Item -Path "HKCU:\Software\Microsoft\GameBar" -Force | Out-Null
@@ -270,7 +280,7 @@ if ($GameMode) {
 #    lance le script avec -DisableVBS uniquement si tu acceptes ce compromis
 #    sur une machine dediee au jeu.
 # ---------------------------------------------------------------------------
-if ($DisableVBS) {
+if ($DisableVBS -eq "true") {
     Write-Log "--- Memory Integrity / VBS (desactivation demandee via -DisableVBS) ---"
     try {
         Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" `
@@ -292,13 +302,26 @@ if ($DisableVBS) {
 #    En jeu (surtout FPS/competitif), on veut un ratio 1:1 constant pour
 #    un visage/tir previsible. Les valeurs 0/0/0 desactivent cette courbe.
 # ---------------------------------------------------------------------------
-if ($MouseAcceleration) {
+if ($MouseAcceleration -eq "true") {
     Write-Log "--- Acceleration souris ---"
     try {
         Set-ItemProperty -Path "HKCU:\Control Panel\Mouse" -Name "MouseSpeed" -Value "0" -Force
         Set-ItemProperty -Path "HKCU:\Control Panel\Mouse" -Name "MouseThreshold1" -Value "0" -Force
         Set-ItemProperty -Path "HKCU:\Control Panel\Mouse" -Name "MouseThreshold2" -Value "0" -Force
-        Write-Log "Acceleration de la souris desactivee (deconnexion/reconnexion de session pour prise en compte immediate)."
+
+        # Le registre seul ne suffit pas : Windows garde la courbe d'acceleration en
+        # cache pour la session en cours et ne relit ces cles qu'a la reconnexion.
+        # SystemParametersInfo(SPI_SETMOUSE) fait ce que fait le Panneau de config
+        # Souris en cliquant sur "Appliquer" : la prise en compte est immediate.
+        if (-not ("Win32.Mouse" -as [type])) {
+            Add-Type -Namespace Win32 -Name Mouse -MemberDefinition @'
+[DllImport("user32.dll", SetLastError = true)]
+public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, int[] pvParam, uint fWinIni);
+'@
+        }
+        [Win32.Mouse]::SystemParametersInfo(0x0004, 0, @(0, 0, 0), 0x02) | Out-Null
+
+        Write-Log "Acceleration de la souris desactivee (prise en compte immediate)."
     } catch {
         Write-Log "Erreur acceleration souris : $($_.Exception.Message)"
     }
@@ -312,7 +335,7 @@ if ($MouseAcceleration) {
 #    a faire regulierement sur une machine de jeu (cache DirectX/shaders,
 #    fichiers temp Windows).
 # ---------------------------------------------------------------------------
-if ($TempCleanup) {
+if ($TempCleanup -eq "true") {
     Write-Log "--- Nettoyage fichiers temporaires ---"
     try {
         $before = (Get-PSDrive -Name ($env:SystemDrive.TrimEnd(':'))).Free

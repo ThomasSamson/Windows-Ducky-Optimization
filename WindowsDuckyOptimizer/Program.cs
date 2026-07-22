@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -103,7 +102,6 @@ namespace WindowsDuckyOptimizer
         private readonly Button _rollbackButton;
         private readonly Label _statusLabel;
 
-        private readonly string _scriptDir;
         private int _stepsDone;
         private string _lastLogPath;
         private readonly Icon _appIcon;
@@ -137,10 +135,6 @@ namespace WindowsDuckyOptimizer
 
         public MainForm()
         {
-            // Sert uniquement a placer les fichiers de log ; les scripts sont
-            // resolus independamment par ResolveScript() (cf. plus bas).
-            _scriptDir = AppDomain.CurrentDomain.BaseDirectory;
-
             _appIcon = LoadEmbeddedIcon("icon.ico");
             if (_appIcon != null) Icon = _appIcon;
 
@@ -254,7 +248,7 @@ namespace WindowsDuckyOptimizer
             _applyButton.Location = new Point(560, 8);
             _applyButton.Click += async (s, e) => await RunApply();
 
-            _rollbackButton = MakeButton("Tout restaurer (rollback)", AccentRed, Color.White);
+            _rollbackButton = MakeButton("Tout restaurer", AccentRed, Color.White);
             _rollbackButton.Location = new Point(720, 8);
             _rollbackButton.Width = 130;
             _rollbackButton.Click += async (s, e) => await RunRollback();
@@ -325,26 +319,20 @@ namespace WindowsDuckyOptimizer
             return card;
         }
 
-        private Button MakeButton(string text, Color back, Color fore)
+        private RoundedButton MakeButton(string text, Color back, Color fore)
         {
-            var b = new Button
+            var b = new RoundedButton
             {
                 Text = text,
                 BackColor = back,
                 ForeColor = fore,
-                FlatStyle = FlatStyle.Flat,
+                HoverColor = Shade(back, 22),
+                PressedColor = Shade(back, -22),
+                CornerRadius = 8,
                 Height = 38,
                 Width = 150,
-                Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
-                Cursor = Cursors.Hand,
-                UseVisualStyleBackColor = false
+                Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold)
             };
-            b.FlatAppearance.BorderSize = 0;
-            b.FlatAppearance.MouseOverBackColor = Shade(back, 22);
-            b.FlatAppearance.MouseDownBackColor = Shade(back, -22);
-
-            ApplyRoundedRegion(b, 8);
-            b.Resize += (s, e) => ApplyRoundedRegion(b, 8);
 
             // FlatStyle.Flat n'assombrit pas automatiquement un bouton desactive :
             // on simule l'etat "grise" nous-memes quand SetBusy() le desactive.
@@ -356,25 +344,6 @@ namespace WindowsDuckyOptimizer
             };
 
             return b;
-        }
-
-        private static void ApplyRoundedRegion(Control control, int radius)
-        {
-            if (control.Width <= 0 || control.Height <= 0) return;
-
-            var diameter = radius * 2;
-            var rect = new Rectangle(0, 0, control.Width, control.Height);
-            var path = new GraphicsPath();
-            path.StartFigure();
-            path.AddArc(rect.X, rect.Y, diameter, diameter, 180, 90);
-            path.AddArc(rect.Right - diameter, rect.Y, diameter, diameter, 270, 90);
-            path.AddArc(rect.Right - diameter, rect.Bottom - diameter, diameter, diameter, 0, 90);
-            path.AddArc(rect.X, rect.Bottom - diameter, diameter, diameter, 90, 90);
-            path.CloseFigure();
-
-            var oldRegion = control.Region;
-            control.Region = new Region(path);
-            if (oldRegion != null) oldRegion.Dispose();
         }
 
         private static Color Shade(Color color, int amount)
@@ -447,7 +416,10 @@ namespace WindowsDuckyOptimizer
 
         private static string ExtractEmbeddedScript(string logicalName)
         {
-            var extractDir = Path.Combine(Path.GetTempPath(), "WindowsDuckyOptimizer");
+            // %LOCALAPPDATA%, pas %TEMP% : Optimize-Gaming.ps1 propose de nettoyer
+            // "$env:TEMP\*" (case a cocher activee par defaut), ce qui supprimerait
+            // le script extrait et son propre journal juste apres les avoir ecrits.
+            var extractDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowsDuckyOptimizer");
             Directory.CreateDirectory(extractDir);
             var destPath = Path.Combine(extractDir, logicalName);
 
@@ -476,7 +448,7 @@ namespace WindowsDuckyOptimizer
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Introuvable : Optimize-Gaming.ps1\n" + ex.Message, "Windows Ducky Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ShowError("Introuvable : Optimize-Gaming.ps1", ex);
                 return;
             }
 
@@ -495,19 +467,36 @@ namespace WindowsDuckyOptimizer
             args.Append("-NoProfile -ExecutionPolicy Bypass -File \"").Append(scriptPath).Append("\" ");
             foreach (var f in _features)
             {
-                args.Append("-").Append(f.SwitchName).Append(":$").Append(f.CheckBox.Checked ? "true" : "false").Append(" ");
+                args.Append("-").Append(f.SwitchName).Append(" ").Append(f.CheckBox.Checked ? "true" : "false").Append(" ");
             }
 
-            ResetProgress(Path.Combine(_scriptDir, "optimize-log.txt"));
+            // Le script ecrit son journal dans son propre dossier ($PSScriptRoot), qui est
+            // le dossier temp d'extraction en usage standalone : il faut suivre scriptPath,
+            // pas _scriptDir (dossier de l'exe), sous peine de pointer vers un fichier absent.
+            var logPath = Path.Combine(Path.GetDirectoryName(scriptPath), "optimize-log.txt");
+            ResetProgress(logPath);
             SetBusy(true, "Application en cours...");
-            var code = await RunPowerShell(args.ToString(), OptimizeStepCount);
-            SetBusy(false, code == 0
-                ? "Termine. Redemarrage recommande pour HAGS/plan d'alimentation."
-                : "Termine avec des erreurs (code " + code + "). Voir le journal.");
 
-            if (code == 0)
+            try
             {
-                PromptRestart("Un redemarrage est necessaire pour appliquer certains reglages (HAGS, plan d'alimentation).");
+                var result = await RunPowerShell(args.ToString(), OptimizeStepCount);
+                SetBusy(false, result.ExitCode == 0
+                    ? "Termine. Redemarrage recommande pour HAGS/plan d'alimentation."
+                    : "Termine avec des erreurs (code " + result.ExitCode + "). Voir le journal.");
+
+                if (result.ExitCode == 0)
+                {
+                    PromptRestart("Un redemarrage est necessaire pour appliquer certains reglages (HAGS, plan d'alimentation).");
+                }
+                else
+                {
+                    ShowScriptError(result, logPath);
+                }
+            }
+            catch (Exception ex)
+            {
+                SetBusy(false, "Erreur inattendue pendant l'application. Voir le detail.");
+                ShowError("Echec de l'application des reglages", ex);
             }
         }
 
@@ -520,7 +509,7 @@ namespace WindowsDuckyOptimizer
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Introuvable : Restore-Gaming.ps1\n" + ex.Message, "Windows Ducky Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ShowError("Introuvable : Restore-Gaming.ps1", ex);
                 return;
             }
 
@@ -531,17 +520,58 @@ namespace WindowsDuckyOptimizer
 
             var args = "-NoProfile -ExecutionPolicy Bypass -File \"" + scriptPath + "\"";
 
-            ResetProgress(Path.Combine(_scriptDir, "restore-log.txt"));
+            var logPath = Path.Combine(Path.GetDirectoryName(scriptPath), "restore-log.txt");
+            ResetProgress(logPath);
             SetBusy(true, "Rollback en cours...");
-            var code = await RunPowerShell(args, RestoreStepCount);
-            SetBusy(false, code == 0
-                ? "Rollback termine. Redemarrage recommande."
-                : "Rollback termine avec des erreurs (code " + code + "). Voir le journal.");
 
-            if (code == 0)
+            try
             {
-                PromptRestart("Un redemarrage est necessaire pour finaliser la restauration des reglages.");
+                var result = await RunPowerShell(args, RestoreStepCount);
+                SetBusy(false, result.ExitCode == 0
+                    ? "Rollback termine. Redemarrage recommande."
+                    : "Rollback termine avec des erreurs (code " + result.ExitCode + "). Voir le journal.");
+
+                if (result.ExitCode == 0)
+                {
+                    PromptRestart("Un redemarrage est necessaire pour finaliser la restauration des reglages.");
+                }
+                else
+                {
+                    ShowScriptError(result, logPath);
+                }
             }
+            catch (Exception ex)
+            {
+                SetBusy(false, "Erreur inattendue pendant le rollback. Voir le detail.");
+                ShowError("Echec du rollback", ex);
+            }
+        }
+
+        // Affiche une exception C# inattendue (powershell.exe introuvable, acces refuse
+        // en ecriture dans %TEMP%, etc.) au lieu de planter l'appli silencieusement.
+        private void ShowError(string context, Exception ex)
+        {
+            MessageBox.Show(this, context + "\n\n" + ex, "Windows Ducky Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        // Le script s'est termine en erreur : sa sortie d'erreur (jusqu'ici ignoree en
+        // silence par RunPowerShell) est remontee a l'utilisateur et ajoutee au journal.
+        private void ShowScriptError(ScriptResult result, string logPath)
+        {
+            var detail = string.IsNullOrWhiteSpace(result.StdErr)
+                ? "Aucun detail renvoye par PowerShell (code " + result.ExitCode + ")."
+                : result.StdErr.Trim();
+
+            try
+            {
+                File.AppendAllText(logPath, Environment.NewLine +
+                    "--- Erreur PowerShell (code " + result.ExitCode + ") ---" + Environment.NewLine +
+                    detail + Environment.NewLine);
+            }
+            catch { }
+
+            MessageBox.Show(this, detail, "Erreur du script PowerShell (code " + result.ExitCode + ")",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         // Fenetre dediee (plutot qu'un MessageBox standard) pour proposer soit un
@@ -593,7 +623,13 @@ namespace WindowsDuckyOptimizer
             }
         }
 
-        private Task<int> RunPowerShell(string arguments, int totalSteps)
+        private sealed class ScriptResult
+        {
+            public int ExitCode;
+            public string StdErr;
+        }
+
+        private Task<ScriptResult> RunPowerShell(string arguments, int totalSteps)
         {
             return Task.Run(() =>
             {
@@ -609,15 +645,16 @@ namespace WindowsDuckyOptimizer
                     StandardErrorEncoding = Encoding.UTF8
                 };
 
+                var stdErr = new StringBuilder();
                 using (var proc = new Process { StartInfo = psi, EnableRaisingEvents = true })
                 {
                     proc.OutputDataReceived += (s, e) => { if (e.Data != null) OnScriptLine(e.Data, totalSteps); };
-                    proc.ErrorDataReceived += (s, e) => { };
+                    proc.ErrorDataReceived += (s, e) => { if (e.Data != null) stdErr.AppendLine(e.Data); };
                     proc.Start();
                     proc.BeginOutputReadLine();
                     proc.BeginErrorReadLine();
                     proc.WaitForExit();
-                    return proc.ExitCode;
+                    return new ScriptResult { ExitCode = proc.ExitCode, StdErr = stdErr.ToString() };
                 }
             });
         }
@@ -627,6 +664,14 @@ namespace WindowsDuckyOptimizer
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+
+            // Filet de securite : sans ca, une exception non geree (thread UI ou pool de
+            // threads) plante l'appli sans aucun message exploitable pour l'utilisateur.
+            Application.ThreadException += (s, e) =>
+                MessageBox.Show("Erreur inattendue :\n\n" + e.Exception, "Windows Ducky Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+                MessageBox.Show("Erreur inattendue :\n\n" + e.ExceptionObject, "Windows Ducky Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+
             Application.Run(new MainForm());
         }
     }
