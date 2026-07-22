@@ -18,7 +18,9 @@ jobs:
         shell: pwsh
         run: |
           Install-Module -Name PSScriptAnalyzer -Force -Scope CurrentUser -ErrorAction Stop
-          $results = Invoke-ScriptAnalyzer -Path .\Optimize-Gaming.ps1,.\Restore-Gaming.ps1 -Severity Error,Warning
+          $results = @('.\Optimize-Gaming.ps1', '.\Restore-Gaming.ps1') | ForEach-Object {
+            Invoke-ScriptAnalyzer -Path $_ -Severity Error,Warning
+          }
           $results | Format-Table -AutoSize
           $errors = $results | Where-Object Severity -eq 'Error'
           if ($errors) {
