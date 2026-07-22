@@ -137,10 +137,9 @@ namespace WindowsDuckyOptimizer
 
         public MainForm()
         {
+            // Sert uniquement a placer les fichiers de log ; les scripts sont
+            // resolus independamment par ResolveScript() (cf. plus bas).
             _scriptDir = AppDomain.CurrentDomain.BaseDirectory;
-            // Les scripts .ps1 vivent dans le dossier parent de WindowsDuckyOptimizer\ (Optimisation\)
-            var parent = Directory.GetParent(_scriptDir.TrimEnd('\\'));
-            if (parent != null) _scriptDir = parent.FullName;
 
             _appIcon = LoadEmbeddedIcon("icon.ico");
             if (_appIcon != null) Icon = _appIcon;
@@ -426,12 +425,58 @@ namespace WindowsDuckyOptimizer
             }
         }
 
+        // Resout le chemin d'un script : d'abord a cote de l'exe / dans le repo
+        // (usage en dev, checkout local), sinon on extrait la copie embarquee
+        // dans l'exe (cas standalone : exe seul telecharge depuis une Release).
+        private static string ResolveScript(string fileName)
+        {
+            var exeDir = AppDomain.CurrentDomain.BaseDirectory;
+
+            var direct = Path.Combine(exeDir, fileName);
+            if (File.Exists(direct)) return direct;
+
+            var parent = Directory.GetParent(exeDir.TrimEnd('\\'));
+            if (parent != null)
+            {
+                var parentPath = Path.Combine(parent.FullName, fileName);
+                if (File.Exists(parentPath)) return parentPath;
+            }
+
+            return ExtractEmbeddedScript(fileName);
+        }
+
+        private static string ExtractEmbeddedScript(string logicalName)
+        {
+            var extractDir = Path.Combine(Path.GetTempPath(), "WindowsDuckyOptimizer");
+            Directory.CreateDirectory(extractDir);
+            var destPath = Path.Combine(extractDir, logicalName);
+
+            using (var stream = typeof(MainForm).Assembly.GetManifestResourceStream(logicalName))
+            {
+                if (stream == null)
+                    throw new FileNotFoundException("Script embarque introuvable : " + logicalName);
+
+                // Toujours reecrit pour rester en phase avec la version embarquee
+                // dans l'exe actuellement execute (evite un script perime en cache).
+                using (var fileStream = new FileStream(destPath, FileMode.Create, FileAccess.Write))
+                {
+                    stream.CopyTo(fileStream);
+                }
+            }
+
+            return destPath;
+        }
+
         private async Task RunApply()
         {
-            var scriptPath = Path.Combine(_scriptDir, "Optimize-Gaming.ps1");
-            if (!File.Exists(scriptPath))
+            string scriptPath;
+            try
             {
-                MessageBox.Show(this, "Introuvable : " + scriptPath, "Windows Ducky Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                scriptPath = ResolveScript("Optimize-Gaming.ps1");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Introuvable : Optimize-Gaming.ps1\n" + ex.Message, "Windows Ducky Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -468,10 +513,14 @@ namespace WindowsDuckyOptimizer
 
         private async Task RunRollback()
         {
-            var scriptPath = Path.Combine(_scriptDir, "Restore-Gaming.ps1");
-            if (!File.Exists(scriptPath))
+            string scriptPath;
+            try
             {
-                MessageBox.Show(this, "Introuvable : " + scriptPath, "Windows Ducky Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                scriptPath = ResolveScript("Restore-Gaming.ps1");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Introuvable : Restore-Gaming.ps1\n" + ex.Message, "Windows Ducky Optimizer", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 

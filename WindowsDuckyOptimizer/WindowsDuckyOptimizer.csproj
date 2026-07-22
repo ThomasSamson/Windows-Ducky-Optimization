@@ -20,6 +20,16 @@
     <EmbeddedResource Include="Resources/logo.png">
       <LogicalName>logo.png</LogicalName>
     </EmbeddedResource>
+    <!-- Scripts embarques dans l'exe pour qu'il fonctionne en standalone une
+         fois telecharge seul depuis une Release GitHub (sans les .ps1 a cote). -->
+    <EmbeddedResource Include="../Optimize-Gaming.ps1">
+      <Link>Resources/Optimize-Gaming.ps1</Link>
+      <LogicalName>Optimize-Gaming.ps1</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../Restore-Gaming.ps1">
+      <Link>Resources/Restore-Gaming.ps1</Link>
+      <LogicalName>Restore-Gaming.ps1</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
 </Project>
