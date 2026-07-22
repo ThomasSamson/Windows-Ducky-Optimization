@@ -1,0 +1,11 @@
+# Artefacts de build
+WindowsDuckyOptimizer/bin/
+WindowsDuckyOptimizer/obj/
+WindowsDuckyOptimizer/WindowsDuckyOptimizer.exe
+
+# Logs generes a l'execution des scripts
+optimize-log.txt
+restore-log.txt
+
+# Config locale de l'outil (Claude Code)
+.claude/

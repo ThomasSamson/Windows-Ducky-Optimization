@@ -1,0 +1,71 @@
+name: Build Windows Ducky Optimizer
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Analyse PowerShell (PSScriptAnalyzer)
+        shell: pwsh
+        run: |
+          Install-Module -Name PSScriptAnalyzer -Force -Scope CurrentUser -ErrorAction Stop
+          $results = Invoke-ScriptAnalyzer -Path .\Optimize-Gaming.ps1,.\Restore-Gaming.ps1 -Severity Error,Warning
+          $results | Format-Table -AutoSize
+          $errors = $results | Where-Object Severity -eq 'Error'
+          if ($errors) {
+            Write-Error "PSScriptAnalyzer a trouve $($errors.Count) erreur(s) bloquante(s)."
+            exit 1
+          }
+
+      # Le runner windows-latest est jetable et deja administrateur : on peut
+      # executer les scripts pour de vrai (au lieu de juste les linter) pour
+      # attraper les erreurs de syntaxe/binding qui ne se voient qu'a l'execution.
+      - name: Test d'execution : Optimize-Gaming.ps1
+        shell: pwsh
+        run: |
+          try {
+            & .\Optimize-Gaming.ps1
+            Write-Host "OK : Optimize-Gaming.ps1 termine sans erreur bloquante."
+          } catch {
+            Write-Error "Optimize-Gaming.ps1 a leve une erreur non geree : $($_.Exception.Message)"
+            exit 1
+          }
+
+      - name: Test d'execution : Restore-Gaming.ps1
+        shell: pwsh
+        run: |
+          try {
+            & .\Restore-Gaming.ps1
+            Write-Host "OK : Restore-Gaming.ps1 termine sans erreur bloquante."
+          } catch {
+            Write-Error "Restore-Gaming.ps1 a leve une erreur non geree : $($_.Exception.Message)"
+            exit 1
+          }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Publish WindowsDuckyOptimizer.exe (self-contained, single file)
+        run: |
+          dotnet publish WindowsDuckyOptimizer/WindowsDuckyOptimizer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WindowsDuckyOptimizer
+          path: out/WindowsDuckyOptimizer.exe
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/WindowsDuckyOptimizer.exe
