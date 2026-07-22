@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo.png" alt="Windows Ducky Optimizer" width="160">
+  <img src="logo.png" alt="Windows Ducky Optimizer"  width="480">
 </p>
 
 # Windows Ducky Optimizer
